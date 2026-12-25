@@ -46,6 +46,8 @@ PUBLIC_GET_PATHS = {
     "/api/server-info/ping",
     "/api/server/version",
     "/api/server-info/version",
+    "/api/server/media-types",
+    "/api/server-info/media-types",
     "/api/server/features",
     "/api/server/config",
     "/api/server/theme",
@@ -143,12 +145,17 @@ def open_db() -> sqlite3.Connection:
     ]:
         if col not in existing_cols:
             conn.execute(f"ALTER TABLE uploaded_assets ADD COLUMN {col} {ddl}")
+    ack_cols = {r[1] for r in conn.execute("PRAGMA table_info(sync_acks)").fetchall()}
+    if ack_cols and "session_id" not in ack_cols:
+        conn.execute("DROP TABLE sync_acks")
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS sync_acks (
-            ack_type TEXT PRIMARY KEY,
+            session_id TEXT NOT NULL,
+            ack_type TEXT NOT NULL,
             ack_value TEXT NOT NULL,
-            updated_at INTEGER NOT NULL
+            updated_at INTEGER NOT NULL,
+            PRIMARY KEY (session_id, ack_type)
         )
         """
     )
@@ -454,6 +461,7 @@ class ImmichShimHandler(BaseHTTPRequestHandler):
             self._log_req(method, path, 401, "unauthorized")
             self._send_json({"message": "Unauthorized", "statusCode": 401}, status=HTTPStatus.UNAUTHORIZED)
             return None
+        self._session_id = th
         return th
 
     def _check_rate_limit(self, ip: str) -> bool:
@@ -649,7 +657,7 @@ class ImmichShimHandler(BaseHTTPRequestHandler):
         if path == "/api/sync/ack":
             conn = open_db()
             try:
-                rows = conn.execute("SELECT ack_type, ack_value FROM sync_acks").fetchall()
+                rows = conn.execute("SELECT ack_type, ack_value FROM sync_acks WHERE session_id = ?", (self._session_id,)).fetchall()
             finally:
                 conn.close()
             acks = [{"type": r[0], "ack": r[1]} for r in rows]
@@ -791,9 +799,9 @@ class ImmichShimHandler(BaseHTTPRequestHandler):
                         ack_type = s.split("|", 1)[0]
                         if ack_type:
                             conn.execute(
-                                "INSERT INTO sync_acks(ack_type, ack_value, updated_at) VALUES (?, ?, ?) "
-                                "ON CONFLICT(ack_type) DO UPDATE SET ack_value=excluded.ack_value, updated_at=excluded.updated_at",
-                                (ack_type, s, now_ts),
+                                "INSERT INTO sync_acks(session_id, ack_type, ack_value, updated_at) VALUES (?, ?, ?, ?) "
+                                "ON CONFLICT(session_id, ack_type) DO UPDATE SET ack_value=excluded.ack_value, updated_at=excluded.updated_at",
+                                (self._session_id, ack_type, s, now_ts),
                             )
                     conn.commit()
                 finally:
@@ -824,9 +832,12 @@ class ImmichShimHandler(BaseHTTPRequestHandler):
             try:
                 if types:
                     placeholders = ",".join("?" for _ in types)
-                    conn.execute(f"DELETE FROM sync_acks WHERE ack_type IN ({placeholders})", list(types))
+                    conn.execute(
+                        f"DELETE FROM sync_acks WHERE session_id = ? AND ack_type IN ({placeholders})",
+                        [self._session_id, *list(types)],
+                    )
                 else:
-                    conn.execute("DELETE FROM sync_acks")
+                    conn.execute("DELETE FROM sync_acks WHERE session_id = ?", (self._session_id,))
                 conn.commit()
             finally:
                 conn.close()
@@ -843,10 +854,11 @@ class ImmichShimHandler(BaseHTTPRequestHandler):
 
         conn = open_db()
         try:
+            sid = getattr(self, "_session_id", "")
             if reset:
-                conn.execute("DELETE FROM sync_acks")
+                conn.execute("DELETE FROM sync_acks WHERE session_id = ?", (sid,))
                 conn.commit()
-            acked = dict(conn.execute("SELECT ack_type, ack_value FROM sync_acks").fetchall())
+            acked = dict(conn.execute("SELECT ack_type, ack_value FROM sync_acks WHERE session_id = ?", (sid,)).fetchall())
             asset_rows = []
             if "AssetsV2" in req_types:
                 last_asset_ack = acked.get("AssetV2", "")
