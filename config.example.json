@@ -1,0 +1,18 @@
+{
+  "listen_host": "0.0.0.0",
+  "listen_port": 2283,
+  "upload_root": "/path/to/nas/picture/iOS",
+  "state_db": "/var/lib/immich-upload-shim/state.db",
+  "log_file": "/var/log/immich-upload-shim/shim.log",
+  "user_email": "user@example.local",
+  "user_name": "user",
+  "login_page_message": "Immich Upload Receiver",
+  "password_hash": "",
+  "server_version": {
+    "major": 4,
+    "minor": 0,
+    "patch": 1,
+    "prerelease": null,
+    "featureLevel": 1
+  }
+}

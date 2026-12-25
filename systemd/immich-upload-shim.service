@@ -1,0 +1,14 @@
+[Unit]
+Description=Minimal Immich-compatible Upload Receiver
+After=network-online.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+ExecStart=/usr/bin/python3 /opt/immich-upload-shim/server.py --config /etc/immich-upload-shim/config.json
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
